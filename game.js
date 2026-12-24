@@ -1,4 +1,4 @@
-// Pearl Diver 3D v3 - Rear Chase Camera, Minimap, Web Audio SFX, Sky Blue Atmosphere, Larger Reefs
+// Pearl Diver 3D v5 - Rock Collision, Surface Heal & Splash SFX, Vertical Diver Tilt
 
 const WORLD_RADIUS = 115;
 const SURFACE_Y = 0;
@@ -6,11 +6,13 @@ const BASE_SEABED_Y = -28;
 
 let scene, camera, renderer, clock, waterSurface;
 let worldGroup, swimmerGroup, swimmerLimbs = {};
-let pearls = [], octopuses = [], jellyfishes = [], sharks = [], plants = [];
+let pearls = [], octopuses = [], jellyfishes = [], sharks = [], plants = [], rocks = [];
 let playerPos = new THREE.Vector3(0, -1.6, 0);
 let playerYaw = 0, playerPitch = -0.18;
 let cameraYaw = 0, cameraPitch = -0.18;
 let swimSpeed = 0;
+let swimTilt = 0;
+let surfaceHealCooldown = 0;
 let keys = {};
 let isPlaying = false;
 let isPaused = false;
@@ -98,7 +100,36 @@ function playBubbleSFX() {
 }
 
 function playSplashSFX() {
-  playTone(320, 120, 0.24, 'triangle', 0.055);
+  if (isMuted || !audioCtx) return;
+  const now = audioCtx.currentTime;
+  // White noise burst through a bandpass filter to sound like splashing water
+  const bufferSize = Math.floor(audioCtx.sampleRate * 0.38);
+  const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < bufferSize; i++) {
+    data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.35));
+  }
+  const noise = audioCtx.createBufferSource();
+  noise.buffer = buffer;
+
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.frequency.setValueAtTime(950, now);
+  filter.frequency.exponentialRampToValueAtTime(360, now + 0.36);
+  filter.Q.value = 1.2;
+
+  const gain = audioCtx.createGain();
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(0.22, now + 0.025);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+
+  noise.connect(filter);
+  filter.connect(gain);
+  gain.connect(audioCtx.destination);
+  noise.start(now);
+
+  // Subtle low splash plop
+  playTone(260, 95, 0.2, 'sine', 0.06);
 }
 
 function playDrainSFX() {
@@ -377,6 +408,7 @@ function clearWorldGroup() {
   jellyfishes = [];
   sharks = [];
   plants = [];
+  rocks = [];
 }
 
 function randomPosInWorld(minRadius = 12, maxRadius = WORLD_RADIUS - 14) {
@@ -400,8 +432,10 @@ function createEnvironment() {
     }
     geo.computeVertexNormals();
     const rock = new THREE.Mesh(geo, rockMat);
-    rock.position.set(x, seabedHeight(x, z) + radius * 0.35, z);
+    const ry = seabedHeight(x, z) + radius * 0.35;
+    rock.position.set(x, ry, z);
     rock.rotation.y = Math.random() * Math.PI * 2;
+    rocks.push({ x, y: ry, z, radius: radius * 1.02 });
     worldGroup.add(rock);
   }
 
@@ -702,6 +736,8 @@ function buildLevel(lvl) {
   cameraYaw = 0;
   cameraPitch = -0.18;
   swimSpeed = 0;
+  swimTilt = 0;
+  surfaceHealCooldown = 0;
 
   for (let i = 0; i < pearlsNeeded; i++) {
     const { x, z } = randomPosInWorld(14, WORLD_RADIUS - 16);
@@ -874,8 +910,29 @@ function updatePlayer(dt, elapsed) {
 
   let moving = swimSpeed > 0.4;
   const vertSpeed = (sprinting ? 15 : 9.5) * dt;
-  if (keys['Space'] || touchButtons.up) { playerPos.y += vertSpeed; moving = true; }
-  if (keys['ShiftLeft'] || keys['ShiftRight'] || touchButtons.down) { playerPos.y -= vertSpeed; moving = true; }
+  let verticalInput = 0;
+  if (keys['Space'] || touchButtons.up) { playerPos.y += vertSpeed; verticalInput += 1; moving = true; }
+  if (keys['ShiftLeft'] || keys['ShiftRight'] || touchButtons.down) { playerPos.y -= vertSpeed; verticalInput -= 1; moving = true; }
+
+  // Smoothly tilt the diver up/down when ascending or descending
+  const targetTilt = verticalInput * 0.36;
+  swimTilt += (targetTilt - swimTilt) * Math.min(1, dt * 6.5);
+
+  // Prevent swimming through rocks (push diver out of rock spheres)
+  const playerRadius = 0.85;
+  for (const r of rocks) {
+    const dx = playerPos.x - r.x;
+    const dy = (playerPos.y - r.y) / 0.72; // rocks are flattened vertically
+    const dz = playerPos.z - r.z;
+    const dist = Math.hypot(dx, dy, dz);
+    const minDist = r.radius + playerRadius;
+    if (dist > 0.0001 && dist < minDist) {
+      const push = (minDist - dist) / dist;
+      playerPos.x += dx * push;
+      playerPos.y += dy * push * 0.72;
+      playerPos.z += dz * push;
+    }
+  }
 
   // World boundary
   const distFromCenter = Math.hypot(playerPos.x, playerPos.z);
@@ -889,10 +946,17 @@ function updatePlayer(dt, elapsed) {
   const minY = seabedHeight(playerPos.x, playerPos.z) + 1.2;
   if (playerPos.y < minY) playerPos.y = minY;
 
-  // Surface splash SFX & oxygen
+  // Surface splash SFX, slight health regain on surfacing, & oxygen
+  if (surfaceHealCooldown > 0) surfaceHealCooldown -= dt;
   const underwater = playerPos.y < -1.5;
   if (underwater !== wasUnderwater) {
     playSplashSFX();
+    if (!underwater && health < 100 && surfaceHealCooldown <= 0) {
+      const healAmount = Math.min(8, 100 - health);
+      health += healAmount;
+      surfaceHealCooldown = 3.0;
+      showBanner(`Surfaced! +${Math.round(healAmount)} Health`, 1.4);
+    }
     wasUnderwater = underwater;
   }
 
@@ -920,7 +984,7 @@ function updatePlayer(dt, elapsed) {
   swimmerGroup.position.copy(playerPos);
   swimmerGroup.rotation.order = 'YXZ';
   swimmerGroup.rotation.y = playerYaw;
-  swimmerGroup.rotation.x = playerPitch * 0.75;
+  swimmerGroup.rotation.x = playerPitch * 0.75 + swimTilt;
 
   const kickRate = sprinting ? 14 : moving ? 8.5 : 3.0;
   const kickAmp = moving ? 0.42 : 0.14;
