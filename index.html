@@ -8,34 +8,45 @@
 </head>
 <body>
   <div id="hud">
-    <div class="hud-panel">
-      <div class="stat">
-        <span class="label">LEVEL</span>
-        <span id="level-val">1</span>
+    <div class="hud-left">
+      <div class="hud-panel">
+        <div class="stat">
+          <span class="label">LEVEL</span>
+          <span id="level-val">1</span>
+        </div>
+        <div class="stat">
+          <span class="label">PEARLS</span>
+          <span id="pearls-val">0 / 6</span>
+        </div>
+        <div class="stat">
+          <span class="label">DEPTH</span>
+          <span id="depth-val">0m</span>
+        </div>
+        <div class="stat">
+          <span class="label">HEALTH</span>
+          <span id="health-val">100</span>
+        </div>
       </div>
-      <div class="stat">
-        <span class="label">PEARLS</span>
-        <span id="pearls-val">0 / 6</span>
-      </div>
-      <div class="stat">
-        <span class="label">DEPTH</span>
-        <span id="depth-val">0m</span>
-      </div>
-      <div class="stat">
-        <span class="label">HEALTH</span>
-        <span id="health-val">100</span>
+
+      <div class="air-container">
+        <div class="air-label">OXYGEN</div>
+        <div class="air-bar-bg">
+          <div id="air-bar-fill"></div>
+        </div>
       </div>
     </div>
 
-    <div class="air-container">
-      <div class="air-label">OXYGEN</div>
-      <div class="air-bar-bg">
-        <div id="air-bar-fill"></div>
+    <div id="minimap-wrap">
+      <canvas id="minimap" width="136" height="136"></canvas>
+      <div class="minimap-legend">
+        <span class="dot pearl"></span>Pearl
+        <span class="dot shark"></span>Shark
+        <span class="dot oct"></span>Oct
+        <span class="dot jelly"></span>Jelly
       </div>
     </div>
   </div>
 
-  <div id="crosshair">+</div>
   <div id="status-banner"></div>
 
   <!-- Touch Controls (Mobile / Tablet) -->
@@ -58,19 +69,19 @@
   <div id="overlay">
     <div class="modal">
       <h1>Pearl Diver 3D</h1>
-      <p>Dive into a smooth, vibrant 3D ocean, gather glowing pearls from giant clams on the seabed, and return to the surface to replenish your oxygen.</p>
+      <p>Swim in rear chase view beneath a bright blue sky, collect glowing pearls among lush coral reefs, and surface before your oxygen runs out.</p>
       <div class="controls-grid">
         <div><strong>W A S D</strong> / <strong>Joystick</strong> — Swim</div>
         <div><strong>Mouse</strong> / <strong>Drag Right</strong> — Look</div>
         <div><strong>Space</strong> / <strong>▲</strong> — Swim up</div>
         <div><strong>Shift</strong> / <strong>▼</strong> — Dive down</div>
         <div><strong>E</strong> / <strong>⚡</strong> — Sprint swim</div>
-        <div><strong>P</strong> — Pause</div>
+        <div><strong>P</strong> — Pause &nbsp;|&nbsp; <strong>M</strong> — Mute</div>
       </div>
       <div class="hazards">
-        <span><strong>Octopus:</strong> Guards the seabed</span>
-        <span><strong>Jellyfish:</strong> Floats &amp; stings</span>
-        <span><strong>Shark:</strong> Roams the open water</span>
+        <span><strong>Octopus:</strong> Drains oxygen</span>
+        <span><strong>Jellyfish:</strong> Drains oxygen</span>
+        <span><strong>Shark:</strong> Damages health</span>
       </div>
       <button id="start-btn">Start Dive</button>
     </div>

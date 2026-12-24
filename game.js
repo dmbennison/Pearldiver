@@ -1,17 +1,20 @@
-// Pearl Diver 3D v2 - Smooth Detailed Graphics + Mobile Touch Controls
+// Pearl Diver 3D v3 - Rear Chase Camera, Minimap, Web Audio SFX, Sky Blue Atmosphere, Larger Reefs
 
 const WORLD_RADIUS = 115;
 const SURFACE_Y = 0;
 const BASE_SEABED_Y = -28;
 
 let scene, camera, renderer, clock, waterSurface;
-let worldGroup, pearls = [], octopuses = [], jellyfishes = [], sharks = [], plants = [];
-let playerYaw = 0, playerPitch = -0.15;
+let worldGroup, swimmerGroup, swimmerLimbs = {};
+let pearls = [], octopuses = [], jellyfishes = [], sharks = [], plants = [];
+let playerPos = new THREE.Vector3(0, -1.6, 0);
+let playerYaw = 0, playerPitch = -0.18;
 let keys = {};
 let isPlaying = false;
 let isPaused = false;
 let pointerLocked = false;
 let isTouchDevice = false;
+let isMuted = false;
 
 // Touch state
 const joystick = { active: false, id: null, x: 0, y: 0, originX: 0, originY: 0, maxDist: 42 };
@@ -26,7 +29,10 @@ let pearlsNeeded = 6;
 let air = 100;
 let health = 100;
 let damageCooldown = 0;
+let airWarnCooldown = 0;
 let bannerTimer = 0;
+let swimSoundTimer = 0;
+let wasUnderwater = true;
 
 // DOM elements
 const levelEl = document.getElementById('level-val');
@@ -50,6 +56,62 @@ const touchLookZone = document.getElementById('touch-look-zone');
 const btnUp = document.getElementById('btn-up');
 const btnDown = document.getElementById('btn-down');
 const btnSprint = document.getElementById('btn-sprint');
+const minimapCanvas = document.getElementById('minimap');
+const minimapCtx = minimapCanvas.getContext('2d');
+
+// Subtle Web Audio Synthesizer (no external audio files needed)
+let audioCtx = null;
+function ensureAudio() {
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) audioCtx = new AC();
+  }
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+function playTone(freq, endFreq, duration, type = 'sine', gainVal = 0.06) {
+  if (isMuted || !audioCtx) return;
+  const now = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, now);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(gainVal, now + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start(now);
+  osc.stop(now + duration + 0.02);
+}
+
+function playPearlSFX() {
+  playTone(587, 880, 0.22, 'sine', 0.08);
+  setTimeout(() => playTone(880, 1175, 0.28, 'sine', 0.07), 85);
+}
+
+function playBubbleSFX() {
+  playTone(260 + Math.random() * 140, 520 + Math.random() * 180, 0.14, 'sine', 0.025);
+}
+
+function playSplashSFX() {
+  playTone(320, 120, 0.24, 'triangle', 0.055);
+}
+
+function playDrainSFX() {
+  playTone(220, 110, 0.26, 'sawtooth', 0.045);
+}
+
+function playSharkSFX() {
+  playTone(130, 58, 0.35, 'sawtooth', 0.07);
+}
+
+function playLevelUpSFX() {
+  [523, 659, 784, 1046].forEach((n, i) => {
+    setTimeout(() => playTone(n, n * 1.02, 0.24, 'triangle', 0.06), i * 95);
+  });
+}
 
 function seabedHeight(x, z) {
   return (
@@ -61,7 +123,6 @@ function seabedHeight(x, z) {
   );
 }
 
-// Procedural Canvas Textures for smooth organic surfaces
 function createSandTexture() {
   const c = document.createElement('canvas');
   c.width = 512;
@@ -69,8 +130,6 @@ function createSandTexture() {
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#c8ae7e';
   ctx.fillRect(0, 0, 512, 512);
-
-  // Soft sand ripples
   for (let y = 0; y < 512; y += 16) {
     const grad = ctx.createLinearGradient(0, y, 0, y + 16);
     grad.addColorStop(0, 'rgba(255,244,214,0.14)');
@@ -79,7 +138,6 @@ function createSandTexture() {
     ctx.fillStyle = grad;
     ctx.fillRect(0, y, 512, 16);
   }
-  // Fine sand grain
   for (let i = 0; i < 6000; i++) {
     const x = Math.random() * 512;
     const y = Math.random() * 512;
@@ -123,15 +181,86 @@ function showBanner(text, duration = 2.4) {
   bannerTimer = duration;
 }
 
+function createSwimmer() {
+  const g = new THREE.Group();
+  const suitMat = new THREE.MeshStandardMaterial({ color: 0x102a43, roughness: 0.42, metalness: 0.1 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: 0x00d2ff, roughness: 0.35 });
+  const tankMat = new THREE.MeshStandardMaterial({ color: 0xffc857, roughness: 0.3, metalness: 0.4 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xf1c27d, roughness: 0.6 });
+  const finMat = new THREE.MeshStandardMaterial({ color: 0xff6b35, roughness: 0.4 });
+
+  // Torso (oriented horizontally forward along -Z)
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.28, 1.15, 20), suitMat);
+  torso.rotation.x = Math.PI / 2;
+  g.add(torso);
+
+  // Accent stripe
+  const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.18, 20), accentMat);
+  stripe.rotation.x = Math.PI / 2;
+  stripe.position.z = -0.15;
+  g.add(stripe);
+
+  // Scuba tank on back
+  const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.85, 16), tankMat);
+  tank.rotation.x = Math.PI / 2;
+  tank.position.set(0, 0.34, 0.05);
+  g.add(tank);
+
+  // Head
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.27, 20, 16), skinMat);
+  head.position.set(0, 0.06, -0.78);
+  g.add(head);
+
+  // Mask / Goggles
+  const mask = new THREE.Mesh(
+    new THREE.BoxGeometry(0.34, 0.16, 0.14),
+    new THREE.MeshStandardMaterial({ color: 0x7df9ff, roughness: 0.1, metalness: 0.5, transparent: true, opacity: 0.85 })
+  );
+  mask.position.set(0, 0.08, -1.0);
+  g.add(mask);
+
+  // Arms
+  const armGeo = new THREE.CylinderGeometry(0.08, 0.07, 0.72, 12);
+  armGeo.rotateX(Math.PI / 2);
+  const armL = new THREE.Mesh(armGeo, suitMat);
+  armL.position.set(-0.42, -0.04, -0.35);
+  const armR = new THREE.Mesh(armGeo, suitMat);
+  armR.position.set(0.42, -0.04, -0.35);
+  g.add(armL, armR);
+
+  // Legs + Swim fins
+  const legGeo = new THREE.CylinderGeometry(0.1, 0.085, 0.82, 12);
+  legGeo.rotateX(Math.PI / 2);
+  const legL = new THREE.Group();
+  legL.position.set(-0.16, 0, 0.55);
+  const legLMesh = new THREE.Mesh(legGeo, suitMat);
+  legLMesh.position.z = 0.4;
+  const finL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.52), finMat);
+  finL.position.set(0, -0.02, 0.92);
+  legL.add(legLMesh, finL);
+
+  const legR = new THREE.Group();
+  legR.position.set(0.16, 0, 0.55);
+  const legRMesh = new THREE.Mesh(legGeo, suitMat);
+  legRMesh.position.z = 0.4;
+  const finR = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.52), finMat);
+  finR.position.set(0, -0.02, 0.92);
+  legR.add(legRMesh, finR);
+
+  g.add(legL, legR);
+  swimmerLimbs = { armL, armR, legL, legR };
+  return g;
+}
+
 function init() {
   isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x044061);
-  scene.fog = new THREE.FogExp2(0x044061, 0.015);
+  // Proper sky blue background
+  scene.background = new THREE.Color(0x5bb8ff);
+  scene.fog = new THREE.FogExp2(0x167fa8, 0.013);
 
-  camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 280);
-  camera.position.set(0, -1.2, 0);
+  camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.1, 300);
 
   renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -142,25 +271,25 @@ function init() {
 
   clock = new THREE.Clock();
 
-  // Rich underwater lighting
-  const hemiLight = new THREE.HemisphereLight(0xa3f7ff, 0x0c2d40, 1.05);
+  // Lighting
+  const hemiLight = new THREE.HemisphereLight(0xc2ebff, 0x0c2d40, 1.15);
   scene.add(hemiLight);
 
-  const sunLight = new THREE.DirectionalLight(0xd9fbff, 1.15);
-  sunLight.position.set(30, 70, 20);
+  const sunLight = new THREE.DirectionalLight(0xfffbe6, 1.2);
+  sunLight.position.set(35, 80, 20);
   scene.add(sunLight);
 
-  const fillLight = new THREE.DirectionalLight(0x2892b8, 0.45);
+  const fillLight = new THREE.DirectionalLight(0x3ba8cc, 0.48);
   fillLight.position.set(-40, -10, -30);
   scene.add(fillLight);
 
   // Smooth animated water surface
   const surfaceGeo = new THREE.PlaneGeometry(WORLD_RADIUS * 2.6, WORLD_RADIUS * 2.6, 48, 48);
   const surfaceMat = new THREE.MeshStandardMaterial({
-    color: 0x45e3ff,
+    color: 0x3ad6ff,
     map: createWaterCausticsTexture(),
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.44,
     roughness: 0.15,
     metalness: 0.1,
     side: THREE.DoubleSide
@@ -189,9 +318,9 @@ function init() {
   ground.rotation.x = -Math.PI / 2;
   scene.add(ground);
 
-  // Soft god-ray light shafts from surface
+  // Soft god-ray light shafts
   const rayMat = new THREE.MeshBasicMaterial({
-    color: 0xaef6ff,
+    color: 0xd4f8ff,
     transparent: true,
     opacity: 0.06,
     side: THREE.DoubleSide,
@@ -206,9 +335,9 @@ function init() {
     scene.add(ray);
   }
 
-  // Soft glowing plankton / micro-bubbles
+  // Micro-bubbles / plankton
   const bubbleGeo = new THREE.BufferGeometry();
-  const bubbleCount = 800;
+  const bubbleCount = 850;
   const bubblePositions = new Float32Array(bubbleCount * 3);
   for (let i = 0; i < bubbleCount; i++) {
     bubblePositions[i * 3] = (Math.random() - 0.5) * WORLD_RADIUS * 2;
@@ -223,6 +352,11 @@ function init() {
     opacity: 0.55
   });
   scene.add(new THREE.Points(bubbleGeo, bubbleMat));
+
+  // Player diver mesh (for rear chase view)
+  swimmerGroup = createSwimmer();
+  swimmerGroup.position.copy(playerPos);
+  scene.add(swimmerGroup);
 
   worldGroup = new THREE.Group();
   scene.add(worldGroup);
@@ -250,11 +384,11 @@ function randomPosInWorld(minRadius = 12, maxRadius = WORLD_RADIUS - 14) {
 }
 
 function createEnvironment() {
-  // Smooth organic boulders (subdivided & gently displaced)
+  // Smooth organic boulders
   const rockMat = new THREE.MeshStandardMaterial({ color: 0x5c6f78, roughness: 0.85, metalness: 0.05 });
-  for (let i = 0; i < 46; i++) {
+  for (let i = 0; i < 48; i++) {
     const { x, z } = randomPosInWorld(5, WORLD_RADIUS - 8);
-    const radius = 1.2 + Math.random() * 2.8;
+    const radius = 1.2 + Math.random() * 3.0;
     const geo = new THREE.SphereGeometry(radius, 20, 16);
     const p = geo.attributes.position;
     for (let v = 0; v < p.count; v++) {
@@ -269,28 +403,30 @@ function createEnvironment() {
     worldGroup.add(rock);
   }
 
-  // Smooth curved coral reefs
+  // More & Larger Corals
   const coralColors = [0xff6b6b, 0xff9f1c, 0xc77dff, 0xff4d94, 0x06d6a0, 0x4cc9f0];
-  for (let i = 0; i < 52; i++) {
-    const { x, z } = randomPosInWorld(7, WORLD_RADIUS - 10);
+  for (let i = 0; i < 92; i++) {
+    const { x, z } = randomPosInWorld(6, WORLD_RADIUS - 9);
     const baseY = seabedHeight(x, z);
+    const isGiant = Math.random() < 0.28;
+    const sizeMult = isGiant ? 1.8 + Math.random() * 1.15 : 0.85 + Math.random() * 0.65;
     const group = new THREE.Group();
     const mat = new THREE.MeshStandardMaterial({
       color: coralColors[i % coralColors.length],
-      roughness: 0.52,
+      roughness: 0.5,
       metalness: 0.08
     });
-    const branches = 3 + Math.floor(Math.random() * 4);
+    const branches = 3 + Math.floor(Math.random() * 5);
     for (let b = 0; b < branches; b++) {
-      const h = 1.5 + Math.random() * 2.6;
+      const h = (1.6 + Math.random() * 2.8) * sizeMult;
       const curve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(0, 0, 0),
-        new THREE.Vector3((Math.random() - 0.5) * 0.8, h * 0.5, (Math.random() - 0.5) * 0.8),
-        new THREE.Vector3((Math.random() - 0.5) * 1.3, h, (Math.random() - 0.5) * 1.3)
+        new THREE.Vector3((Math.random() - 0.5) * 0.9 * sizeMult, h * 0.5, (Math.random() - 0.5) * 0.9 * sizeMult),
+        new THREE.Vector3((Math.random() - 0.5) * 1.5 * sizeMult, h, (Math.random() - 0.5) * 1.5 * sizeMult)
       ]);
-      const tubeGeo = new THREE.TubeGeometry(curve, 12, 0.14 + Math.random() * 0.12, 10, false);
-      const branch = new THREE.Mesh(tubeGeo, mat);
-      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), mat);
+      const rad = (0.14 + Math.random() * 0.12) * Math.min(2.0, sizeMult);
+      const branch = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, rad, 10, false), mat);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(rad * 1.25, 12, 10), mat);
       tip.position.copy(curve.getPoint(1));
       group.add(branch, tip);
     }
@@ -298,26 +434,31 @@ function createEnvironment() {
     worldGroup.add(group);
   }
 
-  // Smooth curved kelp / sea plants
+  // More & Larger Kelp / Sea Plants
   const plantMat = new THREE.MeshStandardMaterial({
     color: 0x1ea36d,
     roughness: 0.65,
     side: THREE.DoubleSide
   });
-  for (let i = 0; i < 65; i++) {
-    const { x, z } = randomPosInWorld(6, WORLD_RADIUS - 9);
+  for (let i = 0; i < 115; i++) {
+    const { x, z } = randomPosInWorld(5, WORLD_RADIUS - 8);
     const baseY = seabedHeight(x, z);
+    const isTall = Math.random() < 0.34;
+    const hMult = isTall ? 1.85 + Math.random() * 1.1 : 0.8 + Math.random() * 0.6;
     const group = new THREE.Group();
-    const strands = 2 + Math.floor(Math.random() * 3);
+    const strands = 2 + Math.floor(Math.random() * 4);
     for (let s = 0; s < strands; s++) {
-      const h = 2.8 + Math.random() * 5.2;
+      const h = (2.8 + Math.random() * 4.8) * hMult;
       const curve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3((Math.random() - 0.5) * 0.5, 0, (Math.random() - 0.5) * 0.5),
-        new THREE.Vector3((Math.random() - 0.5) * 1.0, h * 0.35, (Math.random() - 0.5) * 1.0),
-        new THREE.Vector3((Math.random() - 0.5) * 1.1, h * 0.7, (Math.random() - 0.5) * 1.1),
-        new THREE.Vector3((Math.random() - 0.5) * 0.8, h, (Math.random() - 0.5) * 0.8)
+        new THREE.Vector3((Math.random() - 0.5) * 0.6, 0, (Math.random() - 0.5) * 0.6),
+        new THREE.Vector3((Math.random() - 0.5) * 1.2, h * 0.35, (Math.random() - 0.5) * 1.2),
+        new THREE.Vector3((Math.random() - 0.5) * 1.3, h * 0.7, (Math.random() - 0.5) * 1.3),
+        new THREE.Vector3((Math.random() - 0.5) * 0.9, h, (Math.random() - 0.5) * 0.9)
       ]);
-      const stem = new THREE.Mesh(new THREE.TubeGeometry(curve, 14, 0.09, 8, false), plantMat);
+      const stem = new THREE.Mesh(
+        new THREE.TubeGeometry(curve, 14, isTall ? 0.13 : 0.085, 8, false),
+        plantMat
+      );
       group.add(stem);
     }
     group.position.set(x, baseY, z);
@@ -331,7 +472,6 @@ function createPearl(x, z) {
   const baseY = seabedHeight(x, z);
   const group = new THREE.Group();
 
-  // Smooth scalloped giant clam shells
   const shellMat = new THREE.MeshStandardMaterial({ color: 0x3b5266, roughness: 0.55, metalness: 0.15 });
   const bottomShell = new THREE.Mesh(
     new THREE.SphereGeometry(1.15, 28, 16, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5),
@@ -350,7 +490,6 @@ function createPearl(x, z) {
   topShell.rotation.x = -0.95;
   group.add(topShell);
 
-  // Iridescent glowing pearl
   const pearlMat = new THREE.MeshStandardMaterial({
     color: 0xfffaf0,
     emissive: 0x7ef9ff,
@@ -362,7 +501,6 @@ function createPearl(x, z) {
   pearlMesh.position.y = 0.88;
   group.add(pearlMesh);
 
-  // Soft vertical light beacon
   const beaconMat = new THREE.MeshBasicMaterial({
     color: 0x7df9ff,
     transparent: true,
@@ -384,7 +522,6 @@ function createOctopus(x, z, speed) {
   const group = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial({ color: 0x9b2fd9, roughness: 0.35, metalness: 0.08 });
 
-  // Smooth bulbous mantle
   const head = new THREE.Mesh(new THREE.SphereGeometry(1.05, 28, 24), mat);
   head.scale.set(1.0, 1.28, 1.08);
   head.position.y = 1.45;
@@ -400,7 +537,6 @@ function createOctopus(x, z, speed) {
     group.add(eye, pupil);
   });
 
-  // Curved organic tentacles
   const tentacles = [];
   for (let i = 0; i < 8; i++) {
     const angle = (i / 8) * Math.PI * 2;
@@ -447,7 +583,6 @@ function createJellyfish(x, y, z, speed) {
   );
   group.add(bell);
 
-  // Flowing curved tentacles
   const tentMat = new THREE.MeshBasicMaterial({ color: 0xffb8e6, transparent: true, opacity: 0.65 });
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
@@ -478,7 +613,6 @@ function createShark(x, y, z, speed) {
   const bodyMat = new THREE.MeshStandardMaterial({ color: 0x465a6b, roughness: 0.35, metalness: 0.12 });
   const bellyMat = new THREE.MeshStandardMaterial({ color: 0xd9e4ec, roughness: 0.45 });
 
-  // Smooth streamlined fuselage using LatheGeometry
   const points = [
     new THREE.Vector2(0.02, -3.1),
     new THREE.Vector2(0.28, -2.5),
@@ -500,7 +634,6 @@ function createShark(x, y, z, speed) {
   belly.position.set(0, -0.36, 0.4);
   group.add(belly);
 
-  // Curved dorsal fin
   const dorsalShape = new THREE.Shape();
   dorsalShape.moveTo(0, 0);
   dorsalShape.quadraticCurveTo(0.2, 1.1, -0.55, 1.35);
@@ -513,7 +646,6 @@ function createShark(x, y, z, speed) {
   dorsal.position.set(0, 0.98, 0.25);
   group.add(dorsal);
 
-  // Tail fin
   const tailShape = new THREE.Shape();
   tailShape.moveTo(0, 0);
   tailShape.quadraticCurveTo(-0.6, 1.2, -1.0, 1.45);
@@ -527,7 +659,6 @@ function createShark(x, y, z, speed) {
   tail.position.set(0, 0.1, -3.15);
   group.add(tail);
 
-  // Pectoral fins
   const pecShape = new THREE.Shape();
   pecShape.moveTo(0, 0);
   pecShape.quadraticCurveTo(1.1, -0.25, 1.85, -0.85);
@@ -563,9 +694,9 @@ function buildLevel(lvl) {
   air = 100;
   health = Math.min(100, health + 25);
 
-  camera.position.set(0, -1.2, 0);
+  playerPos.set(0, -1.6, 0);
   playerYaw = 0;
-  playerPitch = -0.15;
+  playerPitch = -0.18;
 
   for (let i = 0; i < pearlsNeeded; i++) {
     const { x, z } = randomPosInWorld(14, WORLD_RADIUS - 16);
@@ -591,7 +722,7 @@ function buildLevel(lvl) {
 function updateHUD() {
   levelEl.textContent = level;
   pearlsEl.textContent = `${pearlsCollected} / ${pearlsNeeded}`;
-  depthEl.textContent = `${Math.max(0, Math.round(-camera.position.y))}m`;
+  depthEl.textContent = `${Math.max(0, Math.round(-playerPos.y))}m`;
   healthEl.textContent = Math.max(0, Math.round(health));
 
   airBarFill.style.width = `${Math.max(0, Math.min(100, air))}%`;
@@ -599,6 +730,57 @@ function updateHUD() {
     air < 25
       ? 'linear-gradient(90deg, #ff4d4d, #ff9e00)'
       : 'linear-gradient(90deg, #00e5ff, #36f1a2)';
+}
+
+function drawMinimap() {
+  const w = minimapCanvas.width;
+  const h = minimapCanvas.height;
+  const cx = w / 2;
+  const cy = h / 2;
+  const radius = w * 0.46;
+  const scale = radius / WORLD_RADIUS;
+
+  minimapCtx.clearRect(0, 0, w, h);
+
+  // Subtle range rings
+  minimapCtx.strokeStyle = 'rgba(126, 227, 255, 0.18)';
+  minimapCtx.lineWidth = 1;
+  [0.33, 0.66, 1].forEach(f => {
+    minimapCtx.beginPath();
+    minimapCtx.arc(cx, cy, radius * f, 0, Math.PI * 2);
+    minimapCtx.stroke();
+  });
+
+  const plotDot = (x, z, color, size) => {
+    const mx = cx + x * scale;
+    const my = cy + z * scale;
+    minimapCtx.fillStyle = color;
+    minimapCtx.beginPath();
+    minimapCtx.arc(mx, my, size, 0, Math.PI * 2);
+    minimapCtx.fill();
+  };
+
+  for (const p of pearls) {
+    if (!p.userData.collected) plotDot(p.position.x, p.position.z, '#7df9ff', 3.4);
+  }
+  for (const o of octopuses) plotDot(o.position.x, o.position.z, '#c77dff', 2.8);
+  for (const j of jellyfishes) plotDot(j.position.x, j.position.z, '#ff70c8', 2.3);
+  for (const s of sharks) plotDot(s.position.x, s.position.z, '#ff4d4d', 3.3);
+
+  // Player directional arrow
+  const px = cx + playerPos.x * scale;
+  const py = cy + playerPos.z * scale;
+  minimapCtx.save();
+  minimapCtx.translate(px, py);
+  minimapCtx.rotate(-playerYaw);
+  minimapCtx.fillStyle = '#ffffff';
+  minimapCtx.beginPath();
+  minimapCtx.moveTo(0, -6);
+  minimapCtx.lineTo(4.2, 4.5);
+  minimapCtx.lineTo(-4.2, 4.5);
+  minimapCtx.closePath();
+  minimapCtx.fill();
+  minimapCtx.restore();
 }
 
 function triggerGameOver(title, message) {
@@ -616,7 +798,8 @@ function damagePlayer(amount, sourceName) {
   if (damageCooldown > 0) return;
   health -= amount;
   damageCooldown = 1.1;
-  showBanner(`Hit by ${sourceName}! -${amount} Health`, 1.8);
+  playSharkSFX();
+  showBanner(`Bitten by ${sourceName}! -${amount} Health`, 1.8);
   if (health <= 0) {
     health = 0;
     updateHUD();
@@ -624,47 +807,67 @@ function damagePlayer(amount, sourceName) {
   }
 }
 
-function updatePlayer(dt) {
+function drainOxygen(amount, sourceName) {
+  air -= amount;
+  if (airWarnCooldown <= 0) {
+    playDrainSFX();
+    showBanner(`${sourceName} draining oxygen!`, 1.2);
+    airWarnCooldown = 0.85;
+  }
+  if (air <= 0) {
+    air = 0;
+    updateHUD();
+    triggerGameOver('Out of Air', `A ${sourceName} drained the last of your oxygen.`);
+  }
+}
+
+function updatePlayer(dt, elapsed) {
   const sprinting = keys['KeyE'] || touchButtons.sprint;
-  const speed = (sprinting ? 18 : 11) * dt;
+  const moveSpeed = (sprinting ? 18 : 11) * dt;
 
-  const forward = new THREE.Vector3();
-  camera.getWorldDirection(forward);
-  const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+  // Forward direction based on yaw/pitch
+  const euler = new THREE.Euler(playerPitch, playerYaw, 0, 'YXZ');
+  const forward = new THREE.Vector3(0, 0, -1).applyEuler(euler).normalize();
+  const right = new THREE.Vector3(1, 0, 0).applyEuler(new THREE.Euler(0, playerYaw, 0)).normalize();
 
-  // Keyboard movement
-  if (keys['KeyW']) camera.position.addScaledVector(forward, speed);
-  if (keys['KeyS']) camera.position.addScaledVector(forward, -speed);
-  if (keys['KeyD']) camera.position.addScaledVector(right, speed);
-  if (keys['KeyA']) camera.position.addScaledVector(right, -speed);
+  let moving = false;
+  if (keys['KeyW']) { playerPos.addScaledVector(forward, moveSpeed); moving = true; }
+  if (keys['KeyS']) { playerPos.addScaledVector(forward, -moveSpeed); moving = true; }
+  if (keys['KeyD']) { playerPos.addScaledVector(right, moveSpeed); moving = true; }
+  if (keys['KeyA']) { playerPos.addScaledVector(right, -moveSpeed); moving = true; }
 
-  // Virtual joystick movement
   if (joystick.active) {
-    camera.position.addScaledVector(forward, -joystick.y * speed);
-    camera.position.addScaledVector(right, joystick.x * speed);
+    playerPos.addScaledVector(forward, -joystick.y * moveSpeed);
+    playerPos.addScaledVector(right, joystick.x * moveSpeed);
+    if (Math.hypot(joystick.x, joystick.y) > 0.1) moving = true;
   }
 
-  // Up / Down
-  if (keys['Space'] || touchButtons.up) camera.position.y += speed * 0.9;
-  if (keys['ShiftLeft'] || keys['ShiftRight'] || touchButtons.down) camera.position.y -= speed * 0.9;
+  if (keys['Space'] || touchButtons.up) { playerPos.y += moveSpeed * 0.9; moving = true; }
+  if (keys['ShiftLeft'] || keys['ShiftRight'] || touchButtons.down) { playerPos.y -= moveSpeed * 0.9; moving = true; }
 
   // World boundary
-  const distFromCenter = Math.hypot(camera.position.x, camera.position.z);
+  const distFromCenter = Math.hypot(playerPos.x, playerPos.z);
   if (distFromCenter > WORLD_RADIUS - 2) {
     const scale = (WORLD_RADIUS - 2) / distFromCenter;
-    camera.position.x *= scale;
-    camera.position.z *= scale;
+    playerPos.x *= scale;
+    playerPos.z *= scale;
   }
 
-  if (camera.position.y > SURFACE_Y - 0.35) camera.position.y = SURFACE_Y - 0.35;
-  const minY = seabedHeight(camera.position.x, camera.position.z) + 1.4;
-  if (camera.position.y < minY) camera.position.y = minY;
+  if (playerPos.y > SURFACE_Y - 0.35) playerPos.y = SURFACE_Y - 0.35;
+  const minY = seabedHeight(playerPos.x, playerPos.z) + 1.2;
+  if (playerPos.y < minY) playerPos.y = minY;
 
-  // Oxygen
-  if (camera.position.y >= -1.6) {
-    air = Math.min(100, air + dt * 36);
+  // Surface splash SFX & oxygen
+  const underwater = playerPos.y < -1.5;
+  if (underwater !== wasUnderwater) {
+    playSplashSFX();
+    wasUnderwater = underwater;
+  }
+
+  if (!underwater) {
+    air = Math.min(100, air + dt * 38);
   } else {
-    const drainRate = (sprinting ? 5.6 : 3.4) + (level - 1) * 0.45;
+    const drainRate = (sprinting ? 5.4 : 3.2) + (level - 1) * 0.42;
     air -= drainRate * dt;
     if (air <= 0) {
       air = 0;
@@ -673,23 +876,53 @@ function updatePlayer(dt) {
     }
   }
 
-  // Smooth depth color transition
-  const depthFactor = Math.min(1, Math.max(0, -camera.position.y / 30));
-  scene.fog.density = 0.013 + depthFactor * 0.012;
-  const r = Math.round(6 * (1 - depthFactor) + 2 * depthFactor);
-  const g = Math.round(86 * (1 - depthFactor) + 34 * depthFactor);
-  const b = Math.round(122 * (1 - depthFactor) + 56 * depthFactor);
-  const col = (r << 16) | (g << 8) | b;
-  scene.background.setHex(col);
-  scene.fog.color.setHex(col);
+  // Subtle bubble sound while swimming underwater
+  swimSoundTimer -= dt;
+  if (moving && underwater && swimSoundTimer <= 0) {
+    playBubbleSFX();
+    swimSoundTimer = sprinting ? 0.38 : 0.72;
+  }
 
-  camera.rotation.order = 'YXZ';
-  camera.rotation.y = playerYaw;
-  camera.rotation.x = playerPitch;
+  // Position & animate swimmer mesh
+  swimmerGroup.position.copy(playerPos);
+  swimmerGroup.rotation.order = 'YXZ';
+  swimmerGroup.rotation.y = playerYaw;
+  swimmerGroup.rotation.x = playerPitch * 0.75;
+
+  const kickRate = sprinting ? 14 : moving ? 8.5 : 3.0;
+  const kickAmp = moving ? 0.42 : 0.14;
+  swimmerLimbs.legL.rotation.x = Math.sin(elapsed * kickRate) * kickAmp;
+  swimmerLimbs.legR.rotation.x = -Math.sin(elapsed * kickRate) * kickAmp;
+  swimmerLimbs.armL.rotation.x = -Math.sin(elapsed * kickRate * 0.5) * 0.25;
+  swimmerLimbs.armR.rotation.x = Math.sin(elapsed * kickRate * 0.5) * 0.25;
+
+  // Rear chase camera offset behind & slightly above swimmer
+  const camOffset = new THREE.Vector3(0, 1.55, 5.2).applyEuler(new THREE.Euler(playerPitch * 0.65, playerYaw, 0, 'YXZ'));
+  const desiredCamPos = playerPos.clone().add(camOffset);
+  const camFloor = seabedHeight(desiredCamPos.x, desiredCamPos.z) + 0.8;
+  if (desiredCamPos.y < camFloor) desiredCamPos.y = camFloor;
+
+  camera.position.lerp(desiredCamPos, Math.min(1, dt * 10));
+  camera.lookAt(playerPos.x, playerPos.y + 0.25, playerPos.z);
+
+  // Proper sky blue above/near surface, richer blue deeper underwater
+  if (camera.position.y >= -0.2) {
+    scene.background.setHex(0x6ec6ff);
+    scene.fog.color.setHex(0x6ec6ff);
+    scene.fog.density = 0.004;
+  } else {
+    const depthFactor = Math.min(1, Math.max(0, -camera.position.y / 30));
+    const r = Math.round(28 * (1 - depthFactor) + 6 * depthFactor);
+    const g = Math.round(148 * (1 - depthFactor) + 62 * depthFactor);
+    const b = Math.round(212 * (1 - depthFactor) + 108 * depthFactor);
+    const col = (r << 16) | (g << 8) | b;
+    scene.background.setHex(col);
+    scene.fog.color.setHex(col);
+    scene.fog.density = 0.011 + depthFactor * 0.011;
+  }
 }
 
 function updateEntities(dt, elapsed) {
-  // Gently animate water surface texture
   if (waterSurface.material.map) {
     waterSurface.material.map.offset.x = (elapsed * 0.025) % 1;
     waterSurface.material.map.offset.y = (elapsed * 0.018) % 1;
@@ -702,13 +935,15 @@ function updateEntities(dt, elapsed) {
   for (const pearl of pearls) {
     if (pearl.userData.collected) continue;
     pearl.userData.pearlMesh.position.y = 0.88 + Math.sin(elapsed * 2.5 + pearl.userData.phase) * 0.14;
-    if (camera.position.distanceTo(pearl.position) < 2.9) {
+    if (playerPos.distanceTo(pearl.position) < 2.9) {
       pearl.userData.collected = true;
       pearl.visible = false;
       pearlsCollected++;
       totalPearlsCollected++;
+      playPearlSFX();
       showBanner(`Pearl collected! (${pearlsCollected}/${pearlsNeeded})`, 1.6);
       if (pearlsCollected >= pearlsNeeded) {
+        playLevelUpSFX();
         level++;
         buildLevel(level);
         return;
@@ -716,6 +951,7 @@ function updateEntities(dt, elapsed) {
     }
   }
 
+  // Octopuses drain oxygen on contact
   for (const oct of octopuses) {
     const d = oct.userData;
     d.angle += d.speed * 0.35 * dt;
@@ -726,11 +962,12 @@ function updateEntities(dt, elapsed) {
     d.tentacles.forEach((t, i) => {
       t.position.y = Math.sin(elapsed * 3 + i) * 0.06;
     });
-    if (camera.position.distanceTo(oct.position) < 2.9) {
-      damagePlayer(18, 'Octopus');
+    if (playerPos.distanceTo(oct.position) < 3.0) {
+      drainOxygen(24 * dt, 'Octopus');
     }
   }
 
+  // Jellyfish drain oxygen on contact
   for (const jf of jellyfishes) {
     const d = jf.userData;
     jf.position.y = d.baseY + Math.sin(elapsed * 1.8 + d.phase) * 2.1;
@@ -739,15 +976,18 @@ function updateEntities(dt, elapsed) {
     jf.position.x += Math.cos(d.driftAngle) * d.speed * dt;
     jf.position.z += Math.sin(d.driftAngle) * d.speed * dt;
     if (Math.hypot(jf.position.x, jf.position.z) > WORLD_RADIUS - 10) d.driftAngle += Math.PI;
-    if (camera.position.distanceTo(jf.position) < 2.4) damagePlayer(12, 'Jellyfish');
+    if (playerPos.distanceTo(jf.position) < 2.6) {
+      drainOxygen(20 * dt, 'Jellyfish');
+    }
   }
 
+  // Sharks damage health on contact
   for (const s of sharks) {
     const d = s.userData;
-    if (camera.position.distanceTo(s.position) < 22 && camera.position.y < -1.8) {
-      const dir = new THREE.Vector3().subVectors(camera.position, s.position).normalize();
+    if (playerPos.distanceTo(s.position) < 22 && playerPos.y < -1.8) {
+      const dir = new THREE.Vector3().subVectors(playerPos, s.position).normalize();
       s.position.addScaledVector(dir, (6.2 + level * 0.8) * dt);
-      s.lookAt(camera.position);
+      s.lookAt(playerPos);
     } else {
       d.angle += d.speed * dt;
       const nextPos = new THREE.Vector3(
@@ -759,7 +999,7 @@ function updateEntities(dt, elapsed) {
       s.position.copy(nextPos);
     }
     d.tail.rotation.y = Math.sin(elapsed * 8) * 0.35;
-    if (camera.position.distanceTo(s.position) < 3.0) damagePlayer(28, 'Shark');
+    if (playerPos.distanceTo(s.position) < 3.1) damagePlayer(28, 'Shark');
   }
 }
 
@@ -770,18 +1010,21 @@ function animate() {
 
   if (isPlaying && !isPaused) {
     if (damageCooldown > 0) damageCooldown -= dt;
+    if (airWarnCooldown > 0) airWarnCooldown -= dt;
     if (bannerTimer > 0) {
       bannerTimer -= dt;
       if (bannerTimer <= 0) statusBanner.classList.remove('show');
     }
-    updatePlayer(dt);
+    updatePlayer(dt, elapsed);
     updateEntities(dt, elapsed);
     updateHUD();
+    drawMinimap();
   }
   renderer.render(scene, camera);
 }
 
 function startGame() {
+  ensureAudio();
   overlay.classList.add('hidden');
   gameOverOverlay.classList.add('hidden');
   level = 1;
@@ -811,6 +1054,10 @@ function setupEvents() {
       isPaused = !isPaused;
       showBanner(isPaused ? 'Paused' : 'Resumed', 1.2);
     }
+    if (e.code === 'KeyM') {
+      isMuted = !isMuted;
+      showBanner(isMuted ? 'Sound Off' : 'Sound On', 1.2);
+    }
   });
   window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 
@@ -819,6 +1066,7 @@ function setupEvents() {
   });
 
   renderer.domElement.addEventListener('click', () => {
+    ensureAudio();
     if (isPlaying && !isTouchDevice && !pointerLocked) {
       renderer.domElement.requestPointerLock?.();
     }
@@ -828,7 +1076,7 @@ function setupEvents() {
     if (!isPlaying || !pointerLocked || isPaused) return;
     playerYaw -= e.movementX * 0.0024;
     playerPitch -= e.movementY * 0.0022;
-    playerPitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, playerPitch));
+    playerPitch = Math.max(-Math.PI / 2.6, Math.min(Math.PI / 2.6, playerPitch));
   });
 
   startBtn.addEventListener('click', startGame);
@@ -836,16 +1084,8 @@ function setupEvents() {
 }
 
 function bindHoldButton(btn, prop) {
-  const on = (e) => {
-    e.preventDefault();
-    touchButtons[prop] = true;
-    btn.classList.add('active');
-  };
-  const off = (e) => {
-    e.preventDefault();
-    touchButtons[prop] = false;
-    btn.classList.remove('active');
-  };
+  const on = (e) => { e.preventDefault(); ensureAudio(); touchButtons[prop] = true; btn.classList.add('active'); };
+  const off = (e) => { e.preventDefault(); touchButtons[prop] = false; btn.classList.remove('active'); };
   btn.addEventListener('touchstart', on, { passive: false });
   btn.addEventListener('touchend', off, { passive: false });
   btn.addEventListener('touchcancel', off, { passive: false });
@@ -859,9 +1099,9 @@ function setupTouchControls() {
   bindHoldButton(btnDown, 'down');
   bindHoldButton(btnSprint, 'sprint');
 
-  // Virtual Joystick (Left side)
   joystickZone.addEventListener('touchstart', (e) => {
     e.preventDefault();
+    ensureAudio();
     if (joystick.active) return;
     const t = e.changedTouches[0];
     const rect = joystickZone.getBoundingClientRect();
@@ -898,9 +1138,9 @@ function setupTouchControls() {
   joystickZone.addEventListener('touchend', endJoystick);
   joystickZone.addEventListener('touchcancel', endJoystick);
 
-  // Look drag zone (Right side)
   touchLookZone.addEventListener('touchstart', (e) => {
     if (!isPlaying || isPaused || lookTouch.active) return;
+    ensureAudio();
     const t = e.changedTouches[0];
     lookTouch.active = true;
     lookTouch.id = t.identifier;
@@ -918,7 +1158,7 @@ function setupTouchControls() {
         lookTouch.lastY = t.clientY;
         playerYaw -= dx * 0.0052;
         playerPitch -= dy * 0.0046;
-        playerPitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, playerPitch));
+        playerPitch = Math.max(-Math.PI / 2.6, Math.min(Math.PI / 2.6, playerPitch));
         break;
       }
     }

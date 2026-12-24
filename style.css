@@ -10,7 +10,7 @@ html, body {
   height: 100%;
   overflow: hidden;
   font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-  background: #031d2e;
+  background: #5bb8ff;
   color: #eaf7ff;
   user-select: none;
   touch-action: none;
@@ -30,7 +30,13 @@ canvas {
   align-items: flex-start;
   pointer-events: none;
   z-index: 10;
-  gap: 10px;
+  gap: 12px;
+}
+
+.hud-left {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .hud-panel {
@@ -66,7 +72,7 @@ canvas {
   border: 1px solid rgba(120, 220, 255, 0.35);
   border-radius: 12px;
   padding: 8px 12px;
-  width: min(210px, 38vw);
+  width: 240px;
   backdrop-filter: blur(8px);
 }
 
@@ -92,20 +98,48 @@ canvas {
   transition: width 0.12s linear, background 0.2s ease;
 }
 
-#crosshair {
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  font-size: 20px;
-  color: rgba(255, 255, 255, 0.45);
-  pointer-events: none;
-  z-index: 9;
+#minimap-wrap {
+  background: rgba(3, 28, 46, 0.76);
+  border: 1px solid rgba(120, 220, 255, 0.45);
+  border-radius: 14px;
+  padding: 6px;
+  backdrop-filter: blur(8px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
 }
+
+#minimap {
+  border-radius: 50%;
+  border: 1px solid rgba(126, 227, 255, 0.35);
+  background: radial-gradient(circle, rgba(14, 92, 130, 0.85), rgba(4, 34, 54, 0.92));
+}
+
+.minimap-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 9px;
+  color: #d6f4ff;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.dot.pearl { background: #7df9ff; }
+.dot.shark { background: #ff4d4d; }
+.dot.oct { background: #c77dff; }
+.dot.jelly { background: #ff70c8; }
 
 #status-banner {
   position: fixed;
-  top: 84px;
+  top: 16px;
   left: 50%;
   transform: translateX(-50%);
   background: rgba(0, 48, 73, 0.85);
@@ -170,7 +204,7 @@ canvas {
 
 #touch-look-zone {
   position: fixed;
-  top: 76px;
+  top: 170px;
   right: 0;
   bottom: 0;
   left: 42%;
@@ -303,14 +337,21 @@ button:hover {
 
 @media (max-width: 640px) {
   .hud-panel {
-    gap: 10px;
+    gap: 8px;
     padding: 6px 10px;
   }
   .stat {
-    min-width: 38px;
+    min-width: 36px;
   }
   .stat span:last-child {
     font-size: 15px;
+  }
+  .air-container {
+    width: 175px;
+  }
+  #minimap {
+    width: 108px;
+    height: 108px;
   }
   .controls-grid {
     grid-template-columns: 1fr;
