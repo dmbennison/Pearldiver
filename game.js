@@ -9,6 +9,8 @@ let worldGroup, swimmerGroup, swimmerLimbs = {};
 let pearls = [], octopuses = [], jellyfishes = [], sharks = [], plants = [];
 let playerPos = new THREE.Vector3(0, -1.6, 0);
 let playerYaw = 0, playerPitch = -0.18;
+let cameraYaw = 0, cameraPitch = -0.18;
+let swimSpeed = 0;
 let keys = {};
 let isPlaying = false;
 let isPaused = false;
@@ -697,6 +699,9 @@ function buildLevel(lvl) {
   playerPos.set(0, -1.6, 0);
   playerYaw = 0;
   playerPitch = -0.18;
+  cameraYaw = 0;
+  cameraPitch = -0.18;
+  swimSpeed = 0;
 
   for (let i = 0; i < pearlsNeeded; i++) {
     const { x, z } = randomPosInWorld(14, WORLD_RADIUS - 16);
@@ -799,7 +804,8 @@ function damagePlayer(amount, sourceName) {
   health -= amount;
   damageCooldown = 1.1;
   playSharkSFX();
-  showBanner(`Bitten by ${sourceName}! -${amount} Health`, 1.8);
+  const verb = sourceName === 'Shark' ? 'Bitten by' : 'Hit by';
+  showBanner(`${verb} ${sourceName}! -${amount} Health`, 1.8);
   if (health <= 0) {
     health = 0;
     updateHUD();
@@ -821,29 +827,55 @@ function drainOxygen(amount, sourceName) {
   }
 }
 
+function shortestAngleDiff(from, to) {
+  let diff = (to - from + Math.PI) % (Math.PI * 2);
+  if (diff < 0) diff += Math.PI * 2;
+  return diff - Math.PI;
+}
+
 function updatePlayer(dt, elapsed) {
   const sprinting = keys['KeyE'] || touchButtons.sprint;
-  const moveSpeed = (sprinting ? 18 : 11) * dt;
+  const maxSpeed = sprinting ? 18 : 11;
 
-  // Forward direction based on yaw/pitch
-  const euler = new THREE.Euler(playerPitch, playerYaw, 0, 'YXZ');
-  const forward = new THREE.Vector3(0, 0, -1).applyEuler(euler).normalize();
-  const right = new THREE.Vector3(1, 0, 0).applyEuler(new THREE.Euler(0, playerYaw, 0)).normalize();
+  // Keyboard turning (A/D) & braking (S)
+  const turnSpeed = 2.1 * dt;
+  if (keys['KeyA']) playerYaw += turnSpeed;
+  if (keys['KeyD']) playerYaw -= turnSpeed;
 
-  let moving = false;
-  if (keys['KeyW']) { playerPos.addScaledVector(forward, moveSpeed); moving = true; }
-  if (keys['KeyS']) { playerPos.addScaledVector(forward, -moveSpeed); moving = true; }
-  if (keys['KeyD']) { playerPos.addScaledVector(right, moveSpeed); moving = true; }
-  if (keys['KeyA']) { playerPos.addScaledVector(right, -moveSpeed); moving = true; }
+  // Joystick horizontal turns/steers; pushing down brakes to a stop (no backward swim)
+  let throttle = 0;
+  let braking = false;
+
+  if (keys['KeyW']) throttle = Math.max(throttle, 1);
+  if (keys['KeyS']) braking = true;
 
   if (joystick.active) {
-    playerPos.addScaledVector(forward, -joystick.y * moveSpeed);
-    playerPos.addScaledVector(right, joystick.x * moveSpeed);
-    if (Math.hypot(joystick.x, joystick.y) > 0.1) moving = true;
+    playerYaw -= joystick.x * 2.2 * dt;
+    if (joystick.y < -0.12) {
+      throttle = Math.max(throttle, Math.min(1, -joystick.y));
+    } else if (joystick.y > 0.12) {
+      braking = true;
+    }
   }
 
-  if (keys['Space'] || touchButtons.up) { playerPos.y += moveSpeed * 0.9; moving = true; }
-  if (keys['ShiftLeft'] || keys['ShiftRight'] || touchButtons.down) { playerPos.y -= moveSpeed * 0.9; moving = true; }
+  // Forward thrust / drag / brake (swimSpeed is always >= 0)
+  if (braking) {
+    swimSpeed = Math.max(0, swimSpeed - 22 * dt);
+  } else if (throttle > 0) {
+    const targetSpeed = maxSpeed * throttle;
+    swimSpeed += (targetSpeed - swimSpeed) * Math.min(1, dt * 4.5);
+  } else {
+    swimSpeed = Math.max(0, swimSpeed - 5.5 * dt);
+  }
+
+  const euler = new THREE.Euler(playerPitch, playerYaw, 0, 'YXZ');
+  const forward = new THREE.Vector3(0, 0, -1).applyEuler(euler).normalize();
+  playerPos.addScaledVector(forward, swimSpeed * dt);
+
+  let moving = swimSpeed > 0.4;
+  const vertSpeed = (sprinting ? 15 : 9.5) * dt;
+  if (keys['Space'] || touchButtons.up) { playerPos.y += vertSpeed; moving = true; }
+  if (keys['ShiftLeft'] || keys['ShiftRight'] || touchButtons.down) { playerPos.y -= vertSpeed; moving = true; }
 
   // World boundary
   const distFromCenter = Math.hypot(playerPos.x, playerPos.z);
@@ -865,9 +897,10 @@ function updatePlayer(dt, elapsed) {
   }
 
   if (!underwater) {
-    air = Math.min(100, air + dt * 38);
+    air = Math.min(100, air + dt * 40);
   } else {
-    const drainRate = (sprinting ? 5.4 : 3.2) + (level - 1) * 0.42;
+    // Oxygen lasts noticeably longer than before
+    const drainRate = (sprinting ? 3.2 : 1.85) + (level - 1) * 0.25;
     air -= drainRate * dt;
     if (air <= 0) {
       air = 0;
@@ -896,13 +929,18 @@ function updatePlayer(dt, elapsed) {
   swimmerLimbs.armL.rotation.x = -Math.sin(elapsed * kickRate * 0.5) * 0.25;
   swimmerLimbs.armR.rotation.x = Math.sin(elapsed * kickRate * 0.5) * 0.25;
 
-  // Rear chase camera offset behind & slightly above swimmer
-  const camOffset = new THREE.Vector3(0, 1.55, 5.2).applyEuler(new THREE.Euler(playerPitch * 0.65, playerYaw, 0, 'YXZ'));
+  // Delayed chase camera so you clearly see the diver turning in the water
+  cameraYaw += shortestAngleDiff(cameraYaw, playerYaw) * Math.min(1, dt * 3.1);
+  cameraPitch += (playerPitch - cameraPitch) * Math.min(1, dt * 3.4);
+
+  const camOffset = new THREE.Vector3(0, 1.75, 6.2).applyEuler(
+    new THREE.Euler(cameraPitch * 0.65, cameraYaw, 0, 'YXZ')
+  );
   const desiredCamPos = playerPos.clone().add(camOffset);
   const camFloor = seabedHeight(desiredCamPos.x, desiredCamPos.z) + 0.8;
   if (desiredCamPos.y < camFloor) desiredCamPos.y = camFloor;
 
-  camera.position.lerp(desiredCamPos, Math.min(1, dt * 10));
+  camera.position.lerp(desiredCamPos, Math.min(1, dt * 4.2));
   camera.lookAt(playerPos.x, playerPos.y + 0.25, playerPos.z);
 
   // Proper sky blue above/near surface, richer blue deeper underwater
@@ -963,7 +1001,7 @@ function updateEntities(dt, elapsed) {
       t.position.y = Math.sin(elapsed * 3 + i) * 0.06;
     });
     if (playerPos.distanceTo(oct.position) < 3.0) {
-      drainOxygen(24 * dt, 'Octopus');
+      damagePlayer(18, 'Octopus');
     }
   }
 
@@ -977,7 +1015,7 @@ function updateEntities(dt, elapsed) {
     jf.position.z += Math.sin(d.driftAngle) * d.speed * dt;
     if (Math.hypot(jf.position.x, jf.position.z) > WORLD_RADIUS - 10) d.driftAngle += Math.PI;
     if (playerPos.distanceTo(jf.position) < 2.6) {
-      drainOxygen(20 * dt, 'Jellyfish');
+      damagePlayer(12, 'Jellyfish');
     }
   }
 
