@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Pearl Diver 3D - Open World</title>
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -15,7 +15,7 @@
       </div>
       <div class="stat">
         <span class="label">PEARLS</span>
-        <span id="pearls-val">0 / 5</span>
+        <span id="pearls-val">0 / 6</span>
       </div>
       <div class="stat">
         <span class="label">DEPTH</span>
@@ -38,16 +38,33 @@
   <div id="crosshair">+</div>
   <div id="status-banner"></div>
 
+  <!-- Touch Controls (Mobile / Tablet) -->
+  <div id="touch-controls" class="hidden">
+    <div id="joystick-zone">
+      <div id="joystick-base">
+        <div id="joystick-thumb"></div>
+      </div>
+    </div>
+
+    <div id="touch-look-zone"></div>
+
+    <div id="touch-actions">
+      <button id="btn-up" class="touch-btn" type="button" aria-label="Swim Up">▲</button>
+      <button id="btn-sprint" class="touch-btn sprint-btn" type="button" aria-label="Sprint">⚡</button>
+      <button id="btn-down" class="touch-btn" type="button" aria-label="Dive Down">▼</button>
+    </div>
+  </div>
+
   <div id="overlay">
     <div class="modal">
       <h1>Pearl Diver 3D</h1>
-      <p>Dive into the open ocean, gather glowing pearls from giant clams on the seabed, and return to the surface to replenish your air.</p>
+      <p>Dive into a smooth, vibrant 3D ocean, gather glowing pearls from giant clams on the seabed, and return to the surface to replenish your oxygen.</p>
       <div class="controls-grid">
-        <div><strong>W A S D</strong> — Swim forward / back / strafe</div>
-        <div><strong>Mouse</strong> — Look around (Click to lock)</div>
-        <div><strong>Space</strong> — Swim up / Surface</div>
-        <div><strong>Shift</strong> — Dive down</div>
-        <div><strong>E</strong> — Sprint swim (uses more air)</div>
+        <div><strong>W A S D</strong> / <strong>Joystick</strong> — Swim</div>
+        <div><strong>Mouse</strong> / <strong>Drag Right</strong> — Look</div>
+        <div><strong>Space</strong> / <strong>▲</strong> — Swim up</div>
+        <div><strong>Shift</strong> / <strong>▼</strong> — Dive down</div>
+        <div><strong>E</strong> / <strong>⚡</strong> — Sprint swim</div>
         <div><strong>P</strong> — Pause</div>
       </div>
       <div class="hazards">
