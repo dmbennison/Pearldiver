@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pearl Diver 3D - Open World</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="hud">
+    <div class="hud-panel">
+      <div class="stat">
+        <span class="label">LEVEL</span>
+        <span id="level-val">1</span>
+      </div>
+      <div class="stat">
+        <span class="label">PEARLS</span>
+        <span id="pearls-val">0 / 5</span>
+      </div>
+      <div class="stat">
+        <span class="label">DEPTH</span>
+        <span id="depth-val">0m</span>
+      </div>
+      <div class="stat">
+        <span class="label">HEALTH</span>
+        <span id="health-val">100</span>
+      </div>
+    </div>
+
+    <div class="air-container">
+      <div class="air-label">OXYGEN</div>
+      <div class="air-bar-bg">
+        <div id="air-bar-fill"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="crosshair">+</div>
+  <div id="status-banner"></div>
+
+  <div id="overlay">
+    <div class="modal">
+      <h1>Pearl Diver 3D</h1>
+      <p>Dive into the open ocean, gather glowing pearls from giant clams on the seabed, and return to the surface to replenish your air.</p>
+      <div class="controls-grid">
+        <div><strong>W A S D</strong> — Swim forward / back / strafe</div>
+        <div><strong>Mouse</strong> — Look around (Click to lock)</div>
+        <div><strong>Space</strong> — Swim up / Surface</div>
+        <div><strong>Shift</strong> — Dive down</div>
+        <div><strong>E</strong> — Sprint swim (uses more air)</div>
+        <div><strong>P</strong> — Pause</div>
+      </div>
+      <div class="hazards">
+        <span><strong>Octopus:</strong> Guards the seabed</span>
+        <span><strong>Jellyfish:</strong> Floats &amp; stings</span>
+        <span><strong>Shark:</strong> Roams the open water</span>
+      </div>
+      <button id="start-btn">Start Dive</button>
+    </div>
+  </div>
+
+  <div id="game-over-overlay" class="hidden">
+    <div class="modal">
+      <h1 id="end-title">Out of Air</h1>
+      <p id="end-message">You ran out of oxygen beneath the waves.</p>
+      <div class="end-stats">
+        <div>Level Reached: <strong id="end-level">1</strong></div>
+        <div>Total Pearls Collected: <strong id="end-pearls">0</strong></div>
+      </div>
+      <button id="restart-btn">Play Again</button>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
